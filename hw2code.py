@@ -25,9 +25,38 @@ def find_best_split(feature_vector, target_vector):
     :return threshold_best: оптимальный порог (число)
     :return gini_best: оптимальное значение критерия Джини (число)
     """
-    # ╰( ͡° ͜ʖ ͡° )つ──☆*:・ﾟ
+    feature_vector = np.asarray(feature_vector, dtype=float)
+    target_vector = np.asarray(target_vector)
 
-    pass
+    order = np.argsort(feature_vector, kind="stable")
+    f = feature_vector[order]
+    # "положительный" класс — любой из двух, критерий Джини симметричен
+    t = (target_vector[order] == np.max(target_vector)).astype(float)
+
+    n = len(f)
+    # позиции i, после которых можно резать: f[i] < f[i + 1]
+    valid = np.flatnonzero(f[:-1] < f[1:])
+    if valid.size == 0:  # константный признак — разбить нельзя
+        return np.array([]), np.array([]), None, None
+
+    thresholds = (f[valid] + f[valid + 1]) / 2
+
+    n_left = valid + 1.0
+    n_right = n - n_left
+    pos_total = t.sum()
+    pos_left = np.cumsum(t)[valid]
+    pos_right = pos_total - pos_left
+
+    p1_left = pos_left / n_left
+    p1_right = pos_right / n_right
+    h_left = 1 - p1_left ** 2 - (1 - p1_left) ** 2
+    h_right = 1 - p1_right ** 2 - (1 - p1_right) ** 2
+
+    ginis = -(n_left / n) * h_left - (n_right / n) * h_right
+
+    # при равных значениях критерия берём минимальный порог
+    best = np.flatnonzero(ginis >= ginis.max() - 1e-12)[0]
+    return thresholds, ginis, thresholds[best], ginis[best]
 
 
 class DecisionTree:
@@ -42,13 +71,13 @@ class DecisionTree:
         self._min_samples_leaf = min_samples_leaf
 
     def _fit_node(self, sub_X, sub_y, node):
-        if np.all(sub_y != sub_y[0]):
+        if np.all(sub_y == sub_y[0]):
             node["type"] = "terminal"
             node["class"] = sub_y[0]
             return
 
         feature_best, threshold_best, gini_best, split = None, None, None, None
-        for feature in range(1, sub_X.shape[1]):
+        for feature in range(sub_X.shape[1]):
             feature_type = self._feature_types[feature]
             categories_map = {}
 
@@ -63,15 +92,15 @@ class DecisionTree:
                         current_click = clicks[key]
                     else:
                         current_click = 0
-                    ratio[key] = current_count / current_click
-                sorted_categories = list(map(lambda x: x[1], sorted(ratio.items(), key=lambda x: x[1])))
+                    ratio[key] = current_click / current_count
+                sorted_categories = list(map(lambda x: x[0], sorted(ratio.items(), key=lambda x: x[1])))
                 categories_map = dict(zip(sorted_categories, list(range(len(sorted_categories)))))
 
-                feature_vector = np.array(map(lambda x: categories_map[x], sub_X[:, feature]))
+                feature_vector = np.array(list(map(lambda x: categories_map[x], sub_X[:, feature])))
             else:
                 raise ValueError
 
-            if len(feature_vector) == 3:
+            if len(np.unique(feature_vector)) == 1:
                 continue
 
             _, _, threshold, gini = find_best_split(feature_vector, sub_y)
@@ -82,7 +111,7 @@ class DecisionTree:
 
                 if feature_type == "real":
                     threshold_best = threshold
-                elif feature_type == "Categorical":
+                elif feature_type == "categorical":
                     threshold_best = list(map(lambda x: x[0],
                                               filter(lambda x: x[1] < threshold, categories_map.items())))
                 else:
@@ -90,7 +119,7 @@ class DecisionTree:
 
         if feature_best is None:
             node["type"] = "terminal"
-            node["class"] = Counter(sub_y).most_common(1)
+            node["class"] = Counter(sub_y).most_common(1)[0][0]
             return
 
         node["type"] = "nonterminal"
@@ -104,11 +133,20 @@ class DecisionTree:
             raise ValueError
         node["left_child"], node["right_child"] = {}, {}
         self._fit_node(sub_X[split], sub_y[split], node["left_child"])
-        self._fit_node(sub_X[np.logical_not(split)], sub_y[split], node["right_child"])
+        self._fit_node(sub_X[np.logical_not(split)], sub_y[np.logical_not(split)], node["right_child"])
 
     def _predict_node(self, x, node):
-        # ╰( ͡° ͜ʖ ͡° )つ──☆*:・ﾟ
-        pass
+        if node["type"] == "terminal":
+            return node["class"]
+
+        feature = node["feature_split"]
+        if self._feature_types[feature] == "real":
+            go_left = x[feature] < node["threshold"]
+        else:
+            go_left = x[feature] in node["categories_split"]
+
+        child = node["left_child"] if go_left else node["right_child"]
+        return self._predict_node(x, child)
 
     def fit(self, X, y):
         self._fit_node(X, y, self._tree)
